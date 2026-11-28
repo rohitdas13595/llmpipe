@@ -58,11 +58,14 @@ func TestMediaTransportTwilioCall(t *testing.T) {
 	defer srv.Close()
 
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
-	c, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	c, resp, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if resp != nil && resp.Body != nil {
+		defer resp.Body.Close()
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 
 	start, _ := json.Marshal(map[string]any{
 		"event": "start", "streamSid": "MZtest",

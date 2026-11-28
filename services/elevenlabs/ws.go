@@ -221,7 +221,10 @@ func (s *Streaming) dial(ctx context.Context) error {
 		header.Set("xi-api-key", s.APIKey)
 	}
 	d := websocket.Dialer{HandshakeTimeout: 10 * time.Second, Proxy: http.ProxyFromEnvironment}
-	conn, _, err := d.DialContext(ctx, s.endpoint(), header)
+	conn, resp, err := d.DialContext(ctx, s.endpoint(), header)
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
 	if err != nil {
 		return err
 	}

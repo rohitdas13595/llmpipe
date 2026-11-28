@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"github.com/rohitdas13595/llmpipe/frames"
 	"github.com/rohitdas13595/llmpipe/processor"
@@ -38,8 +37,6 @@ type Processor struct {
 	OnDisconnect func()
 	// Logger defaults to slog.Default.
 	Logger *slog.Logger
-
-	msgID atomic.Uint64
 }
 
 // NewProcessor builds an RTVI processor named name.

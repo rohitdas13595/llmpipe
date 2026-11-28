@@ -49,8 +49,8 @@ func TestRESTOrderedPaired(t *testing.T) {
 		switch fr := f.(type) {
 		case *frames.TTSTextFrame:
 			texts = append(texts, fr.Text)
-			if fr.Meta.PTS <= 0 {
-				t.Errorf("PTS for %q is %s", fr.Text, fr.Meta.PTS)
+			if fr.PTS <= 0 {
+				t.Errorf("PTS for %q is %s", fr.Text, fr.PTS)
 			}
 		case *frames.TTSAudioRawFrame:
 			audio++
@@ -330,7 +330,7 @@ func saw(rec *pipelinetest.Recorder, kind string) bool {
 func sawTextPTS(rec *pipelinetest.Recorder, text string, pts time.Duration) bool {
 	for _, f := range rec.Frames() {
 		tf, ok := f.(*frames.TTSTextFrame)
-		if ok && tf.Text == text && tf.Meta.PTS == pts {
+		if ok && tf.Text == text && tf.PTS == pts {
 			return true
 		}
 	}

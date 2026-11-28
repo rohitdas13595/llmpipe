@@ -176,7 +176,10 @@ func serveWS(t *testing.T, h func(*websocket.Conn)) *httptest.Server {
 func dialer(srv *httptest.Server) func(context.Context) (Conn, error) {
 	u := "ws" + strings.TrimPrefix(srv.URL, "http")
 	return func(ctx context.Context) (Conn, error) {
-		c, _, err := websocket.DefaultDialer.DialContext(ctx, u, nil)
+		c, resp, err := websocket.DefaultDialer.DialContext(ctx, u, nil)
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
 		if err != nil {
 			return nil, err
 		}

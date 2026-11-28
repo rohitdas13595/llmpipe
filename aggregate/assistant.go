@@ -49,7 +49,7 @@ func (a *AssistantAggregator) Process(ctx context.Context, f frames.Frame, dir p
 		// A follow-up after tools is a new response and must reset.
 		// FunctionCallsStarted is system priority and can be processed before
 		// this start frame. Don't drop a tool round that is still open.
-		if !(a.toolRound && !a.followed) && (a.followed || a.closed || !a.sawTTS) {
+		if (!a.toolRound || a.followed) && (a.followed || a.closed || !a.sawTTS) {
 			a.reset()
 		}
 		processor.Forward(dir, f, emit)
