@@ -27,12 +27,46 @@ jobs:
       - name: stress
         run: go test -race -count=20 -run 'Race|Stress' ./pipeline/
       - name: benchmarks
-        run: go test -bench . -benchmem -run '^$$' ./pipeline/ | tee bench.txt
+        run: go test -bench 'BenchmarkHop|BenchmarkPipeline10Audio20ms' -benchmem -count=6 -run '^$$' ./pipeline/ | tee bench.txt
+      - name: benchstat gate
+        if: matrix.go == '1.25.x'
+        run: |
+          go install golang.org/x/perf/cmd/benchstat@latest
+          if [ -f .bench/baseline.txt ]; then
+            benchstat -delta-test none .bench/baseline.txt bench.txt | tee benchstat.txt
+            # Fail when either hop or pipeline10 regresses by more than 20% on median.
+            python3 - <<'PY'
+          import re, sys
+          text = open("benchstat.txt").read()
+          # benchstat prints lines like: BenchmarkHop-8  1.00x  ... or delta +25.0%
+          bad = []
+          for line in text.splitlines():
+              if not line.startswith("Benchmark"):
+                  continue
+              m = re.search(r'([+-]\d+(?:\.\d+)?)%', line)
+              if not m:
+                  continue
+              pct = float(m.group(1))
+              if pct > 20:
+                  bad.append(line)
+          if bad:
+              print("benchstat regression >20%:")
+              print("\n".join(bad))
+              sys.exit(1)
+          print("benchstat gate ok")
+          PY
+          else
+            echo "no .bench/baseline.txt; recording current as tip (gate skipped)"
+            mkdir -p .bench
+            cp bench.txt .bench/baseline.txt
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: bench-go-${{ matrix.go }}
-          path: bench.txt
+          path: |
+            bench.txt
+            benchstat.txt
 
   lint:
     name: lint
@@ -77,6 +111,6 @@ jobs:
           go-version: "1.25.x"
       - name: build without cgo
         run: |
-          CGO_ENABLED=0 go build -o /dev/null ./cmd/example-minimal-pipeline/ ./cmd/voicebot/
+          CGO_ENABLED=0 go build -o /dev/null ./cmd/example-minimal-pipeline/ ./cmd/voicebot/ ./cmd/latency-bench/
           pkgs=$(go list ./... | grep -v '/transport/livekit' | grep -v '/cmd/voicebot-livekit')
           CGO_ENABLED=0 go test -count=0 $pkgs

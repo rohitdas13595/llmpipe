@@ -51,6 +51,7 @@ const (
 	KindTTSText                = "TTSText"
 	KindOutputTransportMessage = "OutputTransportMessage"
 	KindOutputTransportUrgent  = "OutputTransportMessageUrgent"
+	// KindMetrics is defined in metrics.go as KindMetrics.
 )
 
 // TransportClearPayload is the client message that drops queued playback.
@@ -158,6 +159,11 @@ func (f *LLMRunFrame) FrameKind() string { return KindLLMRun }
 
 type LLMMessagesAppendFrame struct {
 	Messages []map[string]any
+	// RunLLM requests an LLMRunFrame after the messages are appended.
+	RunLLM bool
+	// Uninterruptible so send-text / append-to-context survive a self-interrupt
+	// queued in the same turn (RTVI run_immediately).
+	Uninterruptible
 	Meta
 }
 

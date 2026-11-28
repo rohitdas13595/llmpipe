@@ -117,6 +117,18 @@ func (u *UserAggregator) Process(ctx context.Context, f frames.Frame, dir proces
 			return nil
 		}
 		u.arm(emit)
+	case *frames.LLMMessagesAppendFrame:
+		if u.ctx != nil {
+			for _, m := range fr.Messages {
+				role, _ := m["role"].(string)
+				content, _ := m["content"].(string)
+				u.ctx.Append(Message{Role: Role(role), Content: content})
+			}
+		}
+		processor.Forward(dir, f, emit)
+		if fr.RunLLM && emit.Down != nil {
+			emit.Down(&frames.LLMRunFrame{})
+		}
 	default:
 		processor.Forward(dir, f, emit)
 	}
