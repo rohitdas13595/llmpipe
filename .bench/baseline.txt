@@ -1,0 +1,16 @@
+goos: linux
+goarch: amd64
+pkg: github.com/rohitdas13595/llmpipe/pipeline
+cpu: Intel(R) Xeon(R) Processor
+BenchmarkHop-4                   	 3079926	       389.1 ns/op	     396 B/op	       4 allocs/op
+BenchmarkHop-4                   	 3075241	       391.3 ns/op	     396 B/op	       4 allocs/op
+BenchmarkHop-4                   	 3055137	       399.3 ns/op	     395 B/op	       4 allocs/op
+BenchmarkHop-4                   	 3044348	       391.9 ns/op	     394 B/op	       4 allocs/op
+BenchmarkHop-4                   	 3053240	       394.6 ns/op	     395 B/op	       4 allocs/op
+BenchmarkHop-4                   	 3087760	       392.4 ns/op	     395 B/op	       4 allocs/op
+BenchmarkPipeline10Audio20ms-4   	  545012	      2287 ns/op	    3953 B/op	      31 allocs/op
+BenchmarkPipeline10Audio20ms-4   	  584326	      2006 ns/op	    3985 B/op	      31 allocs/op
+BenchmarkPipeline10Audio20ms-4   	  770314	      1939 ns/op	    4154 B/op	      31 allocs/op
+BenchmarkPipeline10Audio20ms-4   	  544569	      2051 ns/op	    3993 B/op	      31 allocs/op
+BenchmarkPipeline10Audio20ms-4   	  540163	      2015 ns/op	    3940 B/op	      31 allocs/op
+BenchmarkPipeline10Audio20ms-4   	  596370	      1967 ns/op	    3966 B/op	      31 allocs/op

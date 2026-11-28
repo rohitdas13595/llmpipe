@@ -40,6 +40,12 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+Portions of `processors/rtvi` (message models and the client/server event vocabulary) and `frames/metrics.go` (metrics data shapes) are derived from Pipecat:
+
+`src/pipecat/processors/frameworks/rtvi/models.py` and `src/pipecat/metrics/metrics.py`.
+
+The same BSD 2-Clause licence above covers those ports.
+
 Portions of `audio/vad` (the Quiet/Starting/Speaking/Stopping machine), `audio/vad/silero` (the ONNX windowing and the quiet-state reset), `audio/turn/smartturn` (the 8 second ring and the ONNX call), and `turns` (start, stop, and mute strategies) are derived from Pipecat:
 
 `src/pipecat/audio/vad/vad_analyzer.py`, `src/pipecat/audio/vad/silero.py`, `src/pipecat/audio/turn/smart_turn/base_smart_turn.py`, `src/pipecat/audio/turn/smart_turn/local_smart_turn_v3.py`, `src/pipecat/audio/turn/smart_turn/_whisper_features.py`, and `src/pipecat/turns/`.

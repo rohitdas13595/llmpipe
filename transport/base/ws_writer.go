@@ -19,6 +19,7 @@ type audioMsg struct {
 type WSWriter struct {
 	get    func() *websocket.Conn
 	audio  chan audioMsg
+	text   chan []byte
 	clear  chan chan error
 	stop   chan struct{}
 	exited chan struct{}
@@ -34,12 +35,34 @@ func NewWSWriter(get func() *websocket.Conn) *WSWriter {
 	w := &WSWriter{
 		get:    get,
 		audio:  make(chan audioMsg, 8),
+		text:   make(chan []byte, 32),
 		clear:  make(chan chan error),
 		stop:   make(chan struct{}),
 		exited: make(chan struct{}),
 	}
 	go w.loop()
 	return w
+}
+
+// WriteText queues a text websocket message (RTVI JSON, etc.).
+func (w *WSWriter) WriteText(b []byte) error {
+	if len(b) == 0 {
+		return nil
+	}
+	w.mu.Lock()
+	if w.closed {
+		w.mu.Unlock()
+		return net.ErrClosed
+	}
+	w.mu.Unlock()
+	cp := make([]byte, len(b))
+	copy(cp, b)
+	select {
+	case w.text <- cp:
+		return nil
+	case <-w.stop:
+		return net.ErrClosed
+	}
 }
 
 // Write queues a binary PCM chunk. Audio queued before the latest Clear is dropped.
@@ -112,6 +135,8 @@ func (w *WSWriter) loop() {
 				continue
 			}
 			_ = w.writeMsg(websocket.BinaryMessage, m.data)
+		case txt := <-w.text:
+			_ = w.writeMsg(websocket.TextMessage, txt)
 		}
 	}
 }
