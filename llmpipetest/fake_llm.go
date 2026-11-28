@@ -107,9 +107,7 @@ func (l *FakeLLM) Process(ctx context.Context, f frames.Frame, dir processor.Dir
 	case *frames.LLMMessagesAppendFrame:
 		if l.ctx != nil {
 			for _, m := range fr.Messages {
-				role, _ := m["role"].(string)
-				content, _ := m["content"].(string)
-				l.ctx.Append(aggregate.Message{Role: aggregate.Role(role), Content: content})
+				l.ctx.Append(aggregate.Message{Role: aggregate.Role(m.Role), Content: m.Content})
 			}
 		}
 		emit.Down(f)

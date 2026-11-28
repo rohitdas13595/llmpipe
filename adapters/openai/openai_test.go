@@ -2,6 +2,7 @@ package openai
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/rohitdas13595/llmpipe/aggregate"
@@ -42,4 +43,33 @@ func TestChatGolden(t *testing.T) {
 	if string(b) != toolsWant {
 		t.Fatalf("tools = %s", b)
 	}
+}
+
+func TestChatMultimodalImage(t *testing.T) {
+	msgs, err := Chat{}.Messages([]aggregate.Message{{
+		Role: aggregate.RoleUser,
+		Parts: []aggregate.Part{
+			aggregate.TextPart("what is this?"),
+			aggregate.ImagePart("image/png", []byte{0x89, 0x50}),
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(msgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !json.Valid(b) || !containsAll(string(b), "image_url", "what is this?", "data:image/png;base64") {
+		t.Fatalf("messages = %s", b)
+	}
+}
+
+func containsAll(s string, parts ...string) bool {
+	for _, p := range parts {
+		if !strings.Contains(s, p) {
+			return false
+		}
+	}
+	return true
 }
