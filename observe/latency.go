@@ -101,7 +101,7 @@ func (o *UserBotLatencyObserver) OnFrame(p FramePushed) {
 	now := time.Now().UnixNano()
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	switch p.Frame.(type) {
+	switch fr := p.Frame.(type) {
 	case *frames.VADUserStoppedSpeakingFrame:
 		o.ensureTurn()
 		if o.cur.VADStopNS == 0 {
@@ -113,8 +113,7 @@ func (o *UserBotLatencyObserver) OnFrame(p FramePushed) {
 			o.cur.UserStoppedNS = now
 		}
 	case *frames.TranscriptionFrame:
-		tf := p.Frame.(*frames.TranscriptionFrame)
-		if !tf.Final && tf.Text == "" {
+		if !fr.Final && fr.Text == "" {
 			return
 		}
 		o.ensureTurn()
