@@ -234,16 +234,14 @@ func (st expectTextStep) run(t *testing.T, s *Scenario) {
 		if s.PlayClock != nil {
 			s.PlayClock.Advance(50 * time.Millisecond)
 		}
-		for _, m := range s.Context.Snapshot() {
-			if m["role"] == "assistant" {
-				if c, _ := m["content"].(string); strings.Contains(c, st.substr) {
-					return
-				}
+		for _, m := range s.Context.Messages() {
+			if m.Role == aggregate.RoleAssistant && strings.Contains(m.TextContent(), st.substr) {
+				return
 			}
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
-	t.Fatalf("assistant context missing %q; got %#v", st.substr, s.Context.Snapshot())
+	t.Fatalf("assistant context missing %q; got %#v", st.substr, s.Context.Messages())
 }
 
 type interruptStep struct {

@@ -36,14 +36,14 @@ func (API) Messages(msgs []aggregate.Message) (any, error) {
 	for _, m := range msgs {
 		switch m.Role {
 		case aggregate.RoleSystem:
-			if m.Content != "" {
-				sys = append(sys, &genai.Part{Text: m.Content})
+			if text := m.TextContent(); text != "" {
+				sys = append(sys, &genai.Part{Text: text})
 			}
 		case aggregate.RoleTool:
 			pending = append(pending, &genai.Part{FunctionResponse: &genai.FunctionResponse{
 				ID:       m.ToolCallID,
 				Name:     m.Name,
-				Response: OutputMap(m.Content),
+				Response: OutputMap(m.TextContent()),
 			}})
 		case aggregate.RoleAssistant:
 			flush()
@@ -52,7 +52,7 @@ func (API) Messages(msgs []aggregate.Message) (any, error) {
 			flush()
 			contents = append(contents, &genai.Content{
 				Role:  string(genai.RoleUser),
-				Parts: []*genai.Part{{Text: m.Content}},
+				Parts: userParts(m),
 			})
 		}
 	}
@@ -64,10 +64,45 @@ func (API) Messages(msgs []aggregate.Message) (any, error) {
 	return Prompt{System: system, Contents: contents}, nil
 }
 
+func userParts(m aggregate.Message) []*genai.Part {
+	if len(m.Parts) == 0 {
+		return []*genai.Part{{Text: m.Content}}
+	}
+	var parts []*genai.Part
+	for _, p := range m.Parts {
+		switch p.Type {
+		case aggregate.PartText:
+			parts = append(parts, &genai.Part{Text: p.Text})
+		case aggregate.PartImage:
+			parts = append(parts, &genai.Part{InlineData: &genai.Blob{
+				MIMEType: orMIME(p.MIMEType, "image/png"),
+				Data:     p.Data,
+			}})
+		case aggregate.PartAudio:
+			parts = append(parts, &genai.Part{InlineData: &genai.Blob{
+				MIMEType: orMIME(p.MIMEType, "audio/wav"),
+				Data:     p.Data,
+			}})
+		}
+	}
+	if len(parts) == 0 {
+		return []*genai.Part{{Text: m.Content}}
+	}
+	return parts
+}
+
+func orMIME(v, fallback string) string {
+	if v == "" {
+		return fallback
+	}
+	return v
+}
+
 func modelParts(m aggregate.Message) []*genai.Part {
 	var parts []*genai.Part
-	if m.Content != "" || len(m.ToolCalls) == 0 {
-		parts = append(parts, &genai.Part{Text: m.Content})
+	text := m.TextContent()
+	if text != "" || len(m.ToolCalls) == 0 {
+		parts = append(parts, &genai.Part{Text: text})
 	}
 	for _, tc := range m.ToolCalls {
 		args := map[string]any{}

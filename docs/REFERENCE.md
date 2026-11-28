@@ -225,13 +225,15 @@ Services embed `services.Slot`. `PipelineTask` calls `Setup` before frames flow.
 
 ### `LLMContext`
 
-Thread-safe transcript of typed `Message` values (`Role`, `Content`, `ToolCalls`, `ToolCallID`, `Name`).
+Thread-safe transcript of typed `Message` values (`Role`, `Content`, `Parts`, `ToolCalls`, `ToolCallID`, `Name`). Implements `ContextStore` via an embedded `MemoryStore`.
 
 - **`NewLLMContext(systemPrompt string)`**
 - **`AppendUser` / `AppendAssistant` / `Append`**
-- **`Messages()`** — copy of the typed transcript
+- **`Messages()`** — copy of the typed transcript after any truncation/summarization strategy
+- **`RawMessages()`** — stored transcript without strategies
+- **`SetStrategy`** — install `MaxMessages` / `SummarizeOlder` (or a custom `Strategy`)
 - **`AppendToolRound` / `SetToolResult`** — assistant tool calls, then the placeholder tool messages those calls fill
-- **`Snapshot()`** — deprecated OpenAI-style `[]map[string]any` view, kept for one release
+- Multimodal **`Part`** types: text, image, audio, tool_call, tool_result
 
 ### `BotState`
 
@@ -299,10 +301,12 @@ Use **`pipeline.WithIdleObserver`** so `Start`/`Stop` align with `task.Run`.
 Pipecat uses `FrameSerializer` with protobuf (`frames.proto`) and provider-specific serializers. llmpipe provides:
 
 - **`Serializer`** — `Serialize(Frame) ([]byte, error)`, `Deserialize([]byte) (Frame, error)`.
+- **`MediaSerializer`** — telephony extension with `ClearPayload`, `ProviderSampleRate`, `PipelineSampleRate`.
 - **`Protobuf`** — binary compatible with Pipecat `ProtobufFrameSerializer` / `pipecat.frames.protobufs.frames_pb2` (same `Frame` oneof: text, audio, transcription, message). Regenerate with **`go generate`** in `serializers/pipecatpb/`. Audio on deserialize becomes **`InputAudioRawFrame`** (Python does the same for inbound audio).
 - **`JSON`** — tagged JSON for debugging or custom gateways (`kind` discriminator, base64 audio for `input_audio` / `tts_audio`).
+- **`Twilio` / `Telnyx` / `Plivo`** — Media Streams JSON (μ-law/A-law via `internal/g711`, windowed-sinc resample via `internal/resample`). Interruption serializes to the provider clear message (`clear` / `clearAudio`). DTMF → `InputDTMFFrame`; start/stop/mark → `StreamEventFrame`.
 
-Default WebSocket transport still sends **raw PCM** for TTS and receives raw PCM for mic input; use serializers when building gateways that must match Pipecat’s protobuf WebSocket framing.
+Default WebSocket transport still sends **raw PCM** for browser demos. Use **`transport/ws.MediaTransport`** with a `MediaSerializer` for phone calls (see `examples/twilio`).
 
 ---
 
@@ -316,6 +320,7 @@ Pipecat layout includes Daily (not ported here). llmpipe ships **WebSocket serve
 - **`Input()`** — passthrough (audio enters via `queue` from `HandleWebSocket`).
 - **`HandleWebSocket`** — upgrades connection, sends `StartFrame`, reads binary PCM as `InputAudioRawFrame`; text control JSON `{"endUtterance":true}` or `end` → `UserStoppedSpeakingFrame`.
 - **`Output()`** — writes `TTSAudioRawFrame` as binary WebSocket messages (serialized writes).
+- **`NewMediaTransport(ser MediaSerializer, queue)`** — serializer-driven telephony transport: inbound JSON → frames, outbound PCM → provider media JSON, clear on interruption.
 
 ### WebSocket client (`github.com/rohitdas13595/llmpipe/transport/websocket/client`)
 
