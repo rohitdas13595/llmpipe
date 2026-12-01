@@ -248,7 +248,10 @@ func (l *Live) dial(ctx context.Context) (sttbase.Conn, error) {
 		header.Set("Authorization", "Token "+l.APIKey)
 	}
 	d := websocket.Dialer{HandshakeTimeout: 10 * time.Second, Proxy: http.ProxyFromEnvironment}
-	conn, _, err := d.DialContext(ctx, l.endpoint(), header)
+	conn, resp, err := d.DialContext(ctx, l.endpoint(), header)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -7,14 +7,19 @@ race:
 	go test -race ./...
 
 bench:
-	go test -bench . -benchmem -run '^$$' ./pipeline/...
+	go test -bench 'BenchmarkHop|BenchmarkPipeline10Audio20ms' -benchmem -count=6 -run '^$$' ./pipeline/...
+
+benchstat:
+	@test -f .bench/baseline.txt || (echo "missing .bench/baseline.txt"; exit 1)
+	go test -bench 'BenchmarkHop|BenchmarkPipeline10Audio20ms' -benchmem -count=6 -run '^$$' ./pipeline/ | tee /tmp/bench-new.txt
+	benchstat .bench/baseline.txt /tmp/bench-new.txt
 
 lint:
 	golangci-lint run ./...
 
 # Build and compile tests without cgo. LiveKit and its demo import opus/soxr.
 nocgo:
-	CGO_ENABLED=0 go build -o /dev/null ./cmd/example-minimal-pipeline/ ./cmd/voicebot/
+	CGO_ENABLED=0 go build -o /dev/null ./cmd/example-minimal-pipeline/ ./cmd/voicebot/ ./cmd/latency-bench/
 	CGO_ENABLED=0 go test -count=0 $$(go list ./... | grep -v '/transport/livekit' | grep -v '/cmd/voicebot-livekit')
 
 # Silero VAD v5.1.2 (pinned tag; master has moved on and hashes differently).

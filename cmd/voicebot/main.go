@@ -25,11 +25,14 @@ import (
 	"github.com/rohitdas13595/llmpipe/pipeline"
 	"github.com/rohitdas13595/llmpipe/processor"
 	"github.com/rohitdas13595/llmpipe/processors/idle"
+	"github.com/rohitdas13595/llmpipe/processors/rtvi"
 	"github.com/rohitdas13595/llmpipe/providers"
 	"github.com/rohitdas13595/llmpipe/transport/ws"
 
 	"github.com/joho/godotenv"
 )
+
+var sharedProm *observe.PrometheusObserver
 
 func main() {
 	_ = godotenv.Load()
@@ -52,6 +55,20 @@ func main() {
 		runVoiceSession(rootCtx, &sessions, w, r, sampleRate)
 	})
 
+	if providers.EnvOr("PROMETHEUS", "0") == "1" {
+		sharedProm = observe.NewPrometheusObserver()
+		mux.Handle("/metrics", sharedProm.Handler())
+		log.Println("prometheus /metrics enabled")
+	}
+	if providers.EnvOr("OTEL", "0") == "1" {
+		shutdown, err := observe.InitTracer(rootCtx, observe.OTelConfig{EnableOTLP: true})
+		if err != nil {
+			log.Println("otel init:", err)
+		} else {
+			defer func() { _ = shutdown(context.Background()) }()
+		}
+	}
+
 	addr := providers.EnvOr("LISTEN", ":8080")
 	srv := &http.Server{Addr: addr, Handler: mux}
 	go func() {
@@ -61,8 +78,8 @@ func main() {
 		} else if strings.HasPrefix(show, "0.0.0.0:") {
 			show = "127.0.0.1:" + strings.TrimPrefix(show, "0.0.0.0:")
 		}
-		log.Printf("voicebot: http://%s/demo/voicebot-client.html · ws://%s/ws (%d Hz s16le mono) PIPELINE=%s",
-			show, show, sampleRate, providers.PipelineMode())
+		log.Printf("voicebot: http://%s/demo/voicebot-client.html · ws://%s/ws (%d Hz s16le mono) PIPELINE=%s RTVI=%s",
+			show, show, sampleRate, providers.PipelineMode(), providers.EnvOr("RTVI", "1"))
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatal(err)
 		}
@@ -126,39 +143,51 @@ func runVoiceSession(root context.Context, sessions *sessionSet, w http.Response
 		return false
 	})
 
+	enableRTVI := providers.EnvOr("RTVI", "1") != "0"
+	var rtviProc *rtvi.Processor
+	if enableRTVI {
+		rtviProc = rtvi.NewProcessor("rtvi")
+		rtviProc.OnDisconnect = func() {
+			log.Println("rtvi disconnect-bot")
+			if task != nil {
+				task.StopWhenDone()
+			}
+		}
+	}
+
 	var procs []processor.Processor
 	switch pipeMode {
 	case "gemini_live", "google_live":
 		log.Printf("PIPELINE=%s (Gemini Live — Pipecat google/gemini_live)", pipeMode)
 		live := providers.BuildGeminiLive(nil, bot, providers.WithToolPrompt(providers.EnvOr("SYSTEM_PROMPT", "")))
 		providers.AttachTools(live, reg)
-		procs = []processor.Processor{
-			userIdle,
-			tr.Input(),
-			live,
-			tr.Output(),
+		procs = []processor.Processor{userIdle, tr.Input()}
+		if rtviProc != nil {
+			procs = append(procs, rtviProc)
 		}
+		procs = append(procs, live, tr.Output())
 	case "openai_realtime":
 		log.Printf("PIPELINE=openai_realtime (Pipecat openai/realtime)")
 		rt := providers.BuildOpenAIRealtime(nil, bot, providers.WithToolPrompt(providers.EnvOr("SYSTEM_PROMPT", "")))
 		providers.AttachTools(rt, reg)
-		procs = []processor.Processor{
-			userIdle,
-			tr.Input(),
-			rt,
-			tr.Output(),
+		procs = []processor.Processor{userIdle, tr.Input()}
+		if rtviProc != nil {
+			procs = append(procs, rtviProc)
 		}
+		procs = append(procs, rt, tr.Output())
 	default:
 		stt := providers.BuildSTT(sttBackend, nil, sampleRate, bot)
 		llm := providers.BuildLLM(llmBackend, nil, ctxLLM)
 		providers.AttachTools(llm, reg)
 		tts := providers.BuildTTS(ttsBackend, bot, sampleRate)
-		procs = []processor.Processor{
-			userIdle,
-			tr.Input(),
+		procs = []processor.Processor{userIdle, tr.Input()}
+		if rtviProc != nil {
+			procs = append(procs, rtviProc)
+		}
+		procs = append(procs,
 			providers.BuildVAD(sampleRate),
 			providers.BuildUserTurns(),
-		}
+		)
 		if providers.EnvOr("TURN_TRACK", "1") != "0" {
 			procs = append(procs, turn.NewTrackingProcessor("turn"))
 		}
@@ -181,7 +210,32 @@ func runVoiceSession(root context.Context, sessions *sessionSet, w http.Response
 			}
 		},
 	})
-	task = pipeline.NewPipelineTask(pipeline.NewPipeline(procs...), pipeline.WithIdleObserver(idleObs))
+	var obs []observe.FrameObserver
+	obs = append(obs, idleObs)
+	if enableRTVI {
+		obs = append(obs, rtvi.NewObserver(func(payload string) {
+			_ = tr.SendText(payload)
+		}))
+	}
+	if providers.EnvOr("LATENCY_JSON", "0") == "1" {
+		obs = append(obs, observe.NewUserBotLatencyObserver(os.Stdout, nil))
+	}
+	if providers.EnvOr("OTEL", "0") == "1" {
+		obs = append(obs, observe.NewTracingObserver("llmpipe.voicebot"))
+	}
+	if sharedProm != nil {
+		obs = append(obs, sharedProm)
+	}
+	turnObs := observe.NewTurnTrackingObserver()
+	obs = append(obs, turnObs)
+
+	taskOpts := []pipeline.TaskOption{pipeline.WithIdleObserver(idleObs)}
+	if len(obs) > 1 {
+		// Idle is already registered via WithIdleObserver; add the rest.
+		rest := obs[1:]
+		taskOpts = append(taskOpts, pipeline.WithObservers(rest...))
+	}
+	task = pipeline.NewPipelineTask(pipeline.NewPipeline(procs...), taskOpts...)
 	sessions.add(task)
 	tr.OnDisconnect = func() {
 		log.Println("websocket closed: cancel pipeline task")

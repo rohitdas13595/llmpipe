@@ -39,13 +39,17 @@ func TestCategories(t *testing.T) {
 	data := []Frame{
 		&TextFrame{}, &LLMTextFrame{}, &TTSAudioRawFrame{},
 		&TranscriptionFrame{}, &InterimTranscriptionFrame{},
-		&LLMMessagesAppendFrame{}, &TransportMessageFrame{},
+		&TransportMessageFrame{},
 		&OutputTransportMessageFrame{},
+		&MetricsFrame{},
 	}
 	for _, f := range data {
 		if IsSystem(f) || IsControl(f) || !Interruptible(f) {
 			t.Fatalf("%T: want interruptible data", f)
 		}
+	}
+	if Interruptible(&LLMMessagesAppendFrame{}) {
+		t.Fatal("LLMMessagesAppend is uninterruptible")
 	}
 	if Interruptible(nil) {
 		t.Fatal("nil is not interruptible")

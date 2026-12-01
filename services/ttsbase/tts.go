@@ -147,10 +147,7 @@ func newTTS(s Synthesizer, stream StreamingSynthesizer, o Options) *TTS {
 	if strings.TrimSpace(o.Name) == "" {
 		o.Name = "tts"
 	}
-	push := true
-	if o.SuppressTextFrames && !o.PushTextFrames {
-		push = false
-	}
+	push := !o.SuppressTextFrames || o.PushTextFrames
 	return &TTS{
 		name:       o.Name,
 		sampleRate: o.SampleRate,
