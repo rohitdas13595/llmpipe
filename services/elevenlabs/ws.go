@@ -222,7 +222,7 @@ func (s *Streaming) dial(ctx context.Context) error {
 	}
 	d := websocket.Dialer{HandshakeTimeout: 10 * time.Second, Proxy: http.ProxyFromEnvironment}
 	conn, resp, err := d.DialContext(ctx, s.endpoint(), header)
-	if resp != nil {
+	if resp != nil && resp.Body != nil {
 		_ = resp.Body.Close()
 	}
 	if err != nil {

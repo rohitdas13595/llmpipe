@@ -119,8 +119,8 @@ func TestAssistantInterruptAt600msCommitsSentence1(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitUntil(t, func() bool {
-		msgs := ctxBag.Snapshot()
-		return len(msgs) == 1 && msgs[0]["content"] == "Hello there."
+		msgs := ctxBag.Messages()
+		return len(msgs) == 1 && msgs[0].Content == "Hello there."
 	})
 	if clears.Load() != 1 {
 		t.Fatalf("clears = %d", clears.Load())
@@ -243,17 +243,17 @@ func TestE2EInterruptWithin150ms(t *testing.T) {
 		t.Fatal("llm turn was not cancelled")
 	}
 	waitUntil(t, func() bool {
-		msgs := ctxBag.Snapshot()
+		msgs := ctxBag.Messages()
 		for _, m := range msgs {
-			if m["role"] == "assistant" && m["content"] == "Hello there." {
+			if m.Role == aggregate.RoleAssistant && m.Content == "Hello there." {
 				return true
 			}
 		}
 		return false
 	})
-	for _, m := range ctxBag.Snapshot() {
-		if m["role"] == "assistant" && m["content"] != "Hello there." {
-			t.Fatalf("assistant context = %#v", m["content"])
+	for _, m := range ctxBag.Messages() {
+		if m.Role == aggregate.RoleAssistant && m.Content != "Hello there." {
+			t.Fatalf("assistant context = %#v", m.Content)
 		}
 	}
 	stable := writes.Load()

@@ -238,7 +238,7 @@ func (p *Processor) emitAppend(role, content string, run bool, emit processor.Em
 		role = "user"
 	}
 	emit.Down(&frames.LLMMessagesAppendFrame{
-		Messages: []map[string]any{{"role": role, "content": content}},
+		Messages: []frames.AppendMessage{{Role: role, Content: content}},
 		RunLLM:   run,
 	})
 }

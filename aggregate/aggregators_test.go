@@ -45,8 +45,8 @@ func TestUserAggregatorTranscriptionEmitsLLMRun(t *testing.T) {
 	if len(kinds) != 1 || kinds[0] != frames.KindLLMRun {
 		t.Fatalf("kinds = %v", kinds)
 	}
-	msgs := ctxBag.Snapshot()
-	if len(msgs) != 1 || msgs[0]["content"] != "hello" {
+	msgs := ctxBag.Messages()
+	if len(msgs) != 1 || msgs[0].Content != "hello" {
 		t.Fatalf("context = %#v", msgs)
 	}
 }
@@ -78,8 +78,8 @@ func TestOneLLMRunPerTurn(t *testing.T) {
 	if runs != 1 {
 		t.Fatalf("llm runs = %d, want 1", runs)
 	}
-	msgs := ctxBag.Snapshot()
-	if len(msgs) != 1 || msgs[0]["content"] != "hello there" {
+	msgs := ctxBag.Messages()
+	if len(msgs) != 1 || msgs[0].Content != "hello there" {
 		t.Fatalf("context = %#v", msgs)
 	}
 }
@@ -135,8 +135,8 @@ func TestAggregationTimeoutCoalescesLateFinal(t *testing.T) {
 	if runs.Load() != 1 {
 		t.Fatalf("extra runs = %d", runs.Load())
 	}
-	msgs := ctxBag.Snapshot()
-	if len(msgs) != 1 || msgs[0]["content"] != "hello there" {
+	msgs := ctxBag.Messages()
+	if len(msgs) != 1 || msgs[0].Content != "hello there" {
 		t.Fatalf("context = %#v", msgs)
 	}
 	cancel()
@@ -203,8 +203,8 @@ func TestAssistantAggregatorStreamsTextAndCommits(t *testing.T) {
 	if len(texts) != 2 || texts[0]+texts[1] != "hello" {
 		t.Fatalf("texts = %v", texts)
 	}
-	msgs := ctxBag.Snapshot()
-	if len(msgs) != 1 || msgs[0]["role"] != "assistant" || msgs[0]["content"] != "hello" {
+	msgs := ctxBag.Messages()
+	if len(msgs) != 1 || msgs[0].Role != RoleAssistant || msgs[0].Content != "hello" {
 		t.Fatalf("assistant context = %#v", msgs)
 	}
 }
@@ -258,8 +258,8 @@ func TestAssistantInterruptCommitsPlayedSentence(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	msgs := ctxBag.Snapshot()
-	if len(msgs) != 1 || msgs[0]["content"] != "Hello there." {
+	msgs := ctxBag.Messages()
+	if len(msgs) != 1 || msgs[0].Content != "Hello there." {
 		t.Fatalf("context = %#v", msgs)
 	}
 }

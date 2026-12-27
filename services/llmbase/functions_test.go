@@ -91,6 +91,44 @@ func TestInterruptSlowHandler(t *testing.T) {
 	}
 }
 
+func TestFillerSpeechWhileToolRuns(t *testing.T) {
+	reg := tools.NewRegistry()
+	started := make(chan struct{})
+	reg.Register(tools.Function{Name: "slow"}, func(ctx context.Context, c tools.Call) (tools.Result, error) {
+		close(started)
+		time.Sleep(30 * time.Millisecond)
+		return tools.Result{Content: "done"}, nil
+	})
+	bag := &Bag{}
+	bag.SetRegistry(reg)
+	bag.SetFiller("One moment…")
+	var texts []string
+	var sawStart, sawEnd bool
+	Run(context.Background(), context.Background(), bag, nil, "", []aggregate.ToolCall{{
+		ID: "c", Name: "slow", Args: json.RawMessage(`{}`),
+	}}, Hooks{
+		BeforeHandlers: func() {},
+		Down: func(_ context.Context, f frames.Frame) error {
+			switch fr := f.(type) {
+			case *frames.LLMFullResponseStartFrame:
+				sawStart = true
+			case *frames.LLMTextFrame:
+				texts = append(texts, fr.Text)
+			case *frames.LLMFullResponseEndFrame:
+				sawEnd = true
+			}
+			return nil
+		},
+	})
+	<-started
+	if !sawStart || !sawEnd {
+		t.Fatalf("filler envelope missing start=%v end=%v", sawStart, sawEnd)
+	}
+	if len(texts) == 0 || texts[0] != "One moment…" {
+		t.Fatalf("filler texts = %#v", texts)
+	}
+}
+
 func TestTenParallelCalls(t *testing.T) {
 	reg := tools.NewRegistry()
 	var inflight atomic.Int32

@@ -20,6 +20,7 @@ type Bag struct {
 	mu       sync.Mutex
 	reg      *tools.Registry
 	override *tools.Schema
+	filler   string
 }
 
 // SetRegistry installs the handlers and the default schema.
@@ -69,15 +70,38 @@ func (b *Bag) Registry() *tools.Registry {
 	return b.reg
 }
 
+// SetFiller installs text spoken via TTS while tool handlers run
+// (after the model response is closed). Empty disables filler speech.
+func (b *Bag) SetFiller(text string) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.filler = text
+	b.mu.Unlock()
+}
+
+// Filler returns the configured filler phrase.
+func (b *Bag) Filler() string {
+	if b == nil {
+		return ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.filler
+}
+
 // Hooks receives the frames and callbacks for one batch.
 // BeforeHandlers runs after the started frames are pushed and before handlers
 // run, so a chat service can close the model response first.
+// Filler, when non-empty, is spoken after BeforeHandlers while handlers run.
 // OnResult and OnBatchDone are for realtime transports that must answer the
 // socket themselves. Chat follow-up is the assistant aggregator's job.
 type Hooks struct {
 	Down           func(context.Context, frames.Frame) error
 	Up             func(context.Context, frames.Frame) error
 	BeforeHandlers func()
+	Filler         string
 	OnResult       func(call aggregate.ToolCall, res tools.Result, cancelled bool)
 	OnBatchDone    func(cancelled bool)
 }
@@ -166,6 +190,15 @@ func Run(turn, proc context.Context, bag *Bag, conv any, content string, calls [
 	}
 	if h.BeforeHandlers != nil {
 		h.BeforeHandlers()
+	}
+	filler := h.Filler
+	if filler == "" && bag != nil {
+		filler = bag.Filler()
+	}
+	if filler != "" {
+		push(h.Down, bg, &frames.LLMFullResponseStartFrame{})
+		push(h.Down, bg, &frames.LLMTextFrame{Text: filler})
+		push(h.Down, bg, &frames.LLMFullResponseEndFrame{})
 	}
 	reg := bag.Registry()
 	var wg sync.WaitGroup

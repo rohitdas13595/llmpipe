@@ -120,7 +120,7 @@ func TestSendTextAppendsAndRuns(t *testing.T) {
 	<-done
 	mu.Lock()
 	defer mu.Unlock()
-	if gotAppend == nil || len(gotAppend.Messages) != 1 || gotAppend.Messages[0]["content"] != "hello from client" {
+	if gotAppend == nil || len(gotAppend.Messages) != 1 || gotAppend.Messages[0].Content != "hello from client" {
 		t.Fatalf("append = %#v", gotAppend)
 	}
 	if !gotAppend.RunLLM {
@@ -152,7 +152,7 @@ func TestAppendToContextDeprecated(t *testing.T) {
 		})
 		_ = task.QueueFrame(context.Background(), &frames.TransportMessageFrame{Data: string(msg)})
 	})
-	if got == nil || got.Messages[0]["role"] != "assistant" || got.RunLLM {
+	if got == nil || got.Messages[0].Role != "assistant" || got.RunLLM {
 		t.Fatalf("got = %#v", got)
 	}
 }

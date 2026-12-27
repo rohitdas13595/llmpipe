@@ -249,7 +249,7 @@ func (l *Live) dial(ctx context.Context) (sttbase.Conn, error) {
 	}
 	d := websocket.Dialer{HandshakeTimeout: 10 * time.Second, Proxy: http.ProxyFromEnvironment}
 	conn, resp, err := d.DialContext(ctx, l.endpoint(), header)
-	if resp != nil {
+	if resp != nil && resp.Body != nil {
 		_ = resp.Body.Close()
 	}
 	if err != nil {

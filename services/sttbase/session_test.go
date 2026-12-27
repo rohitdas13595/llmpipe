@@ -177,7 +177,7 @@ func dialer(srv *httptest.Server) func(context.Context) (Conn, error) {
 	u := "ws" + strings.TrimPrefix(srv.URL, "http")
 	return func(ctx context.Context) (Conn, error) {
 		c, resp, err := websocket.DefaultDialer.DialContext(ctx, u, nil)
-		if resp != nil {
+		if resp != nil && resp.Body != nil {
 			_ = resp.Body.Close()
 		}
 		if err != nil {

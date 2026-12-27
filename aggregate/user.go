@@ -120,9 +120,16 @@ func (u *UserAggregator) Process(ctx context.Context, f frames.Frame, dir proces
 	case *frames.LLMMessagesAppendFrame:
 		if u.ctx != nil {
 			for _, m := range fr.Messages {
-				role, _ := m["role"].(string)
-				content, _ := m["content"].(string)
-				u.ctx.Append(Message{Role: Role(role), Content: content})
+				msg := Message{Role: Role(m.Role), Content: m.Content}
+				if m.PartType != "" {
+					msg.Parts = []Part{{
+						Type: PartType(m.PartType), Text: m.Content,
+						MIMEType: m.PartMIME, URL: m.PartURL, Data: append([]byte(nil), m.PartData...),
+					}}
+				} else if m.Content != "" {
+					msg.Parts = []Part{TextPart(m.Content)}
+				}
+				u.ctx.Append(msg)
 			}
 		}
 		processor.Forward(dir, f, emit)

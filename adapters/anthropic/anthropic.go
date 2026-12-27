@@ -2,6 +2,7 @@
 package anthropic
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 
@@ -36,19 +37,19 @@ func (Messages) Messages(msgs []aggregate.Message) (any, error) {
 			if sys.Len() > 0 {
 				sys.WriteByte('\n')
 			}
-			sys.WriteString(m.Content)
+			sys.WriteString(m.TextContent())
 		case aggregate.RoleTool:
 			pending = append(pending, map[string]any{
 				"type":        "tool_result",
 				"tool_use_id": m.ToolCallID,
-				"content":     m.Content,
+				"content":     m.TextContent(),
 			})
 		case aggregate.RoleAssistant:
 			flush()
 			out = append(out, assistantWire(m))
 		default:
 			flush()
-			out = append(out, map[string]any{"role": "user", "content": m.Content})
+			out = append(out, map[string]any{"role": "user", "content": userContent(m)})
 		}
 	}
 	flush()
@@ -58,13 +59,55 @@ func (Messages) Messages(msgs []aggregate.Message) (any, error) {
 	return Prompt{System: sys.String(), Messages: out}, nil
 }
 
+func userContent(m aggregate.Message) any {
+	if len(m.Parts) == 0 {
+		return m.Content
+	}
+	onlyText := true
+	for _, p := range m.Parts {
+		if p.Type != aggregate.PartText {
+			onlyText = false
+			break
+		}
+	}
+	if onlyText {
+		return m.TextContent()
+	}
+	blocks := make([]any, 0, len(m.Parts))
+	for _, p := range m.Parts {
+		switch p.Type {
+		case aggregate.PartText:
+			blocks = append(blocks, map[string]any{"type": "text", "text": p.Text})
+		case aggregate.PartImage:
+			src := map[string]any{"media_type": p.MIMEType}
+			if p.MIMEType == "" {
+				src["media_type"] = "image/png"
+			}
+			if p.URL != "" {
+				src["type"] = "url"
+				src["url"] = p.URL
+			} else {
+				src["type"] = "base64"
+				src["data"] = base64.StdEncoding.EncodeToString(p.Data)
+			}
+			blocks = append(blocks, map[string]any{"type": "image", "source": src})
+		case aggregate.PartAudio:
+			blocks = append(blocks, map[string]any{
+				"type": "text",
+				"text": "[audio content omitted]",
+			})
+		}
+	}
+	return blocks
+}
+
 func assistantWire(m aggregate.Message) map[string]any {
 	if len(m.ToolCalls) == 0 {
-		return map[string]any{"role": "assistant", "content": m.Content}
+		return map[string]any{"role": "assistant", "content": m.TextContent()}
 	}
 	blocks := make([]any, 0, 1+len(m.ToolCalls))
-	if m.Content != "" {
-		blocks = append(blocks, map[string]any{"type": "text", "text": m.Content})
+	if text := m.TextContent(); text != "" {
+		blocks = append(blocks, map[string]any{"type": "text", "text": text})
 	}
 	for _, tc := range m.ToolCalls {
 		blocks = append(blocks, map[string]any{
