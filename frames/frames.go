@@ -1,6 +1,12 @@
 // Package frames defines frame types for llmpipe pipelines.
 package frames
 
+import (
+	"time"
+
+	"github.com/rohitdas13595/llmpipe/processors/tools"
+)
+
 // Frame is a marker interface for all frames.
 type Frame interface {
 	FrameKind() string
@@ -33,11 +39,23 @@ const (
 	KindLLMFullResponseStart   = "LLMFullResponseStart"
 	KindLLMFullResponseEnd     = "LLMFullResponseEnd"
 	KindLLMSetTools            = "LLMSetTools"
+	KindFunctionCallsStarted   = "FunctionCallsStarted"
+	KindFunctionCallInProgress = "FunctionCallInProgress"
 	KindFunctionCallResult     = "FunctionCallResult"
+	KindFunctionCallCancel     = "FunctionCallCancel"
 	KindTurnStarted            = "TurnStarted"
 	KindTurnEnded              = "TurnEnded"
 	KindTransportMessage       = "TransportMessage"
+	KindTTSStarted             = "TTSStarted"
+	KindTTSStopped             = "TTSStopped"
+	KindTTSText                = "TTSText"
+	KindOutputTransportMessage = "OutputTransportMessage"
+	KindOutputTransportUrgent  = "OutputTransportMessageUrgent"
+	// KindMetrics is defined in metrics.go as KindMetrics.
 )
+
+// TransportClearPayload is the client message that drops queued playback.
+const TransportClearPayload = `{"type":"clear"}`
 
 type StartFrame struct {
 	SampleRate  int
@@ -100,6 +118,12 @@ func (f *TTSAudioRawFrame) FrameKind() string { return KindTTSAudio }
 
 type TranscriptionFrame struct {
 	Text string
+	// Final is set when the recognizer will not revise Text.
+	Final bool
+	// Language is a BCP-47 tag when the recognizer reported one.
+	Language string
+	// Timestamp is when this transcript was produced.
+	Timestamp time.Time
 	Meta
 }
 
@@ -135,6 +159,11 @@ func (f *LLMRunFrame) FrameKind() string { return KindLLMRun }
 
 type LLMMessagesAppendFrame struct {
 	Messages []map[string]any
+	// RunLLM requests an LLMRunFrame after the messages are appended.
+	RunLLM bool
+	// Uninterruptible so send-text / append-to-context survive a self-interrupt
+	// queued in the same turn (RTVI run_immediately).
+	Uninterruptible
 	Meta
 }
 
@@ -148,8 +177,8 @@ type InterruptionFrame struct {
 func (f *InterruptionFrame) FrameKind() string { return KindInterruption }
 
 // InterruptionTaskFrame is pushed upstream to request a pipeline-wide
-// interruption. The task turns it into a downstream InterruptionFrame at the
-// source. Broadcasting and output clearing are phase 2.
+// interruption. The source turns it into one downstream InterruptionFrame
+// that every node observes. Outputs clear buffered audio when they see it.
 type InterruptionTaskFrame struct {
 	System
 	Meta
@@ -211,6 +240,11 @@ type BotStartedSpeakingFrame struct {
 func (f *BotStartedSpeakingFrame) FrameKind() string { return KindBotStartedSpeaking }
 
 type BotStoppedSpeakingFrame struct {
+	// PlayedMS is how many milliseconds of audio the listener had heard when
+	// playback stopped. Outputs set it; realtime services use it to truncate.
+	PlayedMS int
+	// Interrupted is set when playback stopped because of a barge-in.
+	Interrupted bool
 	System
 	Meta
 }
@@ -232,7 +266,7 @@ type LLMFullResponseEndFrame struct {
 func (f *LLMFullResponseEndFrame) FrameKind() string { return KindLLMFullResponseEnd }
 
 type LLMSetToolsFrame struct {
-	Tools any // schema per provider
+	Tools tools.Schema
 	Control
 	Meta
 }
@@ -241,7 +275,11 @@ func (f *LLMSetToolsFrame) FrameKind() string { return KindLLMSetTools }
 
 type FunctionCallResultFrame struct {
 	CallID string
+	Name   string
 	Result string
+	// RunLLM nil means the batch should trigger one follow-up LLM run.
+	RunLLM    *bool
+	Cancelled bool
 	Uninterruptible
 	Meta
 }

@@ -1,4 +1,4 @@
-// Command voicebot is a WebSocket PCM demo: input → VAD → STT → LLM → TTS → output,
+// Command voicebot is a WebSocket PCM demo: input → VAD → turns → STT → LLM → TTS → output,
 // or PIPELINE=gemini_live / openai_realtime (see ../pipecat Parity in docs/PROVIDERS.md).
 // Each WebSocket connection gets its own pipeline task.
 package main
@@ -20,17 +20,19 @@ import (
 	"github.com/rohitdas13595/llmpipe/aggregate"
 	"github.com/rohitdas13595/llmpipe/audio/interrupt"
 	"github.com/rohitdas13595/llmpipe/audio/turn"
-	"github.com/rohitdas13595/llmpipe/audio/vad"
 	"github.com/rohitdas13595/llmpipe/frames"
 	"github.com/rohitdas13595/llmpipe/observe"
 	"github.com/rohitdas13595/llmpipe/pipeline"
 	"github.com/rohitdas13595/llmpipe/processor"
 	"github.com/rohitdas13595/llmpipe/processors/idle"
+	"github.com/rohitdas13595/llmpipe/processors/rtvi"
 	"github.com/rohitdas13595/llmpipe/providers"
 	"github.com/rohitdas13595/llmpipe/transport/ws"
 
 	"github.com/joho/godotenv"
 )
+
+var sharedProm *observe.PrometheusObserver
 
 func main() {
 	_ = godotenv.Load()
@@ -53,6 +55,20 @@ func main() {
 		runVoiceSession(rootCtx, &sessions, w, r, sampleRate)
 	})
 
+	if providers.EnvOr("PROMETHEUS", "0") == "1" {
+		sharedProm = observe.NewPrometheusObserver()
+		mux.Handle("/metrics", sharedProm.Handler())
+		log.Println("prometheus /metrics enabled")
+	}
+	if providers.EnvOr("OTEL", "0") == "1" {
+		shutdown, err := observe.InitTracer(rootCtx, observe.OTelConfig{EnableOTLP: true})
+		if err != nil {
+			log.Println("otel init:", err)
+		} else {
+			defer func() { _ = shutdown(context.Background()) }()
+		}
+	}
+
 	addr := providers.EnvOr("LISTEN", ":8080")
 	srv := &http.Server{Addr: addr, Handler: mux}
 	go func() {
@@ -62,8 +78,8 @@ func main() {
 		} else if strings.HasPrefix(show, "0.0.0.0:") {
 			show = "127.0.0.1:" + strings.TrimPrefix(show, "0.0.0.0:")
 		}
-		log.Printf("voicebot: http://%s/demo/voicebot-client.html · ws://%s/ws (%d Hz s16le mono) PIPELINE=%s",
-			show, show, sampleRate, providers.PipelineMode())
+		log.Printf("voicebot: http://%s/demo/voicebot-client.html · ws://%s/ws (%d Hz s16le mono) PIPELINE=%s RTVI=%s",
+			show, show, sampleRate, providers.PipelineMode(), providers.EnvOr("RTVI", "1"))
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatal(err)
 		}
@@ -106,7 +122,8 @@ func runVoiceSession(root context.Context, sessions *sessionSet, w http.Response
 	ttsBackend := strings.ToLower(providers.EnvOr("TTS", "elevenlabs"))
 	pipeMode := providers.PipelineMode()
 
-	ctxLLM := aggregate.NewLLMContext(providers.EnvOr("SYSTEM_PROMPT", "You are a concise voice assistant."))
+	reg := providers.ToolRegistryFromEnv()
+	ctxLLM := aggregate.NewLLMContext(providers.WithToolPrompt(providers.EnvOr("SYSTEM_PROMPT", "You are a concise voice assistant.")))
 	bot := aggregate.NewBotState()
 	strategy := interrupt.MinWords{N: 1}
 
@@ -126,33 +143,51 @@ func runVoiceSession(root context.Context, sessions *sessionSet, w http.Response
 		return false
 	})
 
+	enableRTVI := providers.EnvOr("RTVI", "1") != "0"
+	var rtviProc *rtvi.Processor
+	if enableRTVI {
+		rtviProc = rtvi.NewProcessor("rtvi")
+		rtviProc.OnDisconnect = func() {
+			log.Println("rtvi disconnect-bot")
+			if task != nil {
+				task.StopWhenDone()
+			}
+		}
+	}
+
 	var procs []processor.Processor
 	switch pipeMode {
 	case "gemini_live", "google_live":
 		log.Printf("PIPELINE=%s (Gemini Live — Pipecat google/gemini_live)", pipeMode)
-		procs = []processor.Processor{
-			userIdle,
-			tr.Input(),
-			providers.BuildGeminiLive(nil, bot, providers.EnvOr("SYSTEM_PROMPT", "")),
-			tr.Output(),
+		live := providers.BuildGeminiLive(nil, bot, providers.WithToolPrompt(providers.EnvOr("SYSTEM_PROMPT", "")))
+		providers.AttachTools(live, reg)
+		procs = []processor.Processor{userIdle, tr.Input()}
+		if rtviProc != nil {
+			procs = append(procs, rtviProc)
 		}
+		procs = append(procs, live, tr.Output())
 	case "openai_realtime":
 		log.Printf("PIPELINE=openai_realtime (Pipecat openai/realtime)")
-		procs = []processor.Processor{
-			userIdle,
-			tr.Input(),
-			providers.BuildOpenAIRealtime(nil, bot, providers.EnvOr("SYSTEM_PROMPT", "")),
-			tr.Output(),
+		rt := providers.BuildOpenAIRealtime(nil, bot, providers.WithToolPrompt(providers.EnvOr("SYSTEM_PROMPT", "")))
+		providers.AttachTools(rt, reg)
+		procs = []processor.Processor{userIdle, tr.Input()}
+		if rtviProc != nil {
+			procs = append(procs, rtviProc)
 		}
+		procs = append(procs, rt, tr.Output())
 	default:
 		stt := providers.BuildSTT(sttBackend, nil, sampleRate, bot)
 		llm := providers.BuildLLM(llmBackend, nil, ctxLLM)
+		providers.AttachTools(llm, reg)
 		tts := providers.BuildTTS(ttsBackend, bot, sampleRate)
-		procs = []processor.Processor{
-			userIdle,
-			tr.Input(),
-			vadProcessor(sampleRate),
+		procs = []processor.Processor{userIdle, tr.Input()}
+		if rtviProc != nil {
+			procs = append(procs, rtviProc)
 		}
+		procs = append(procs,
+			providers.BuildVAD(sampleRate),
+			providers.BuildUserTurns(),
+		)
 		if providers.EnvOr("TURN_TRACK", "1") != "0" {
 			procs = append(procs, turn.NewTrackingProcessor("turn"))
 		}
@@ -160,9 +195,9 @@ func runVoiceSession(root context.Context, sessions *sessionSet, w http.Response
 			stt,
 			aggregate.NewUserAggregator("user.agg", ctxLLM, bot, strategy),
 			llm,
-			aggregate.NewAssistantAggregator("assistant", ctxLLM),
 			tts,
 			tr.Output(),
+			aggregate.NewAssistantAggregator("assistant", ctxLLM),
 		)
 	}
 
@@ -175,7 +210,32 @@ func runVoiceSession(root context.Context, sessions *sessionSet, w http.Response
 			}
 		},
 	})
-	task = pipeline.NewPipelineTask(pipeline.NewPipeline(procs...), pipeline.WithIdleObserver(idleObs))
+	var obs []observe.FrameObserver
+	obs = append(obs, idleObs)
+	if enableRTVI {
+		obs = append(obs, rtvi.NewObserver(func(payload string) {
+			_ = tr.SendText(payload)
+		}))
+	}
+	if providers.EnvOr("LATENCY_JSON", "0") == "1" {
+		obs = append(obs, observe.NewUserBotLatencyObserver(os.Stdout, nil))
+	}
+	if providers.EnvOr("OTEL", "0") == "1" {
+		obs = append(obs, observe.NewTracingObserver("llmpipe.voicebot"))
+	}
+	if sharedProm != nil {
+		obs = append(obs, sharedProm)
+	}
+	turnObs := observe.NewTurnTrackingObserver()
+	obs = append(obs, turnObs)
+
+	taskOpts := []pipeline.TaskOption{pipeline.WithIdleObserver(idleObs)}
+	if len(obs) > 1 {
+		// Idle is already registered via WithIdleObserver; add the rest.
+		rest := obs[1:]
+		taskOpts = append(taskOpts, pipeline.WithObservers(rest...))
+	}
+	task = pipeline.NewPipelineTask(pipeline.NewPipeline(procs...), taskOpts...)
 	sessions.add(task)
 	tr.OnDisconnect = func() {
 		log.Println("websocket closed: cancel pipeline task")
@@ -205,31 +265,4 @@ func runVoiceSession(root context.Context, sessions *sessionSet, w http.Response
 	case <-time.After(25 * time.Second):
 		log.Println("pipeline cancel timed out")
 	}
-}
-
-func vadProcessor(sampleRate int) processor.Processor {
-	_ = sampleRate
-	vadTh := 120.0
-	if v := os.Getenv("VAD_RMS_THRESHOLD"); v != "" {
-		if f, err := strconv.ParseFloat(v, 64); err == nil && f > 0 {
-			vadTh = f
-		}
-	}
-	vadAna := vad.NewEnergyAnalyzer(vadTh, envIntOr("VAD_MIN_SPEECH", 2), envIntOr("VAD_MIN_SILENCE", 6))
-	if v := os.Getenv("TURN_SILENCE_MS"); v != "" {
-		if ms, err := strconv.ParseFloat(v, 64); err == nil && ms > 0 {
-			vadAna.SilenceStopMS = ms
-			log.Printf("VAD: TURN_SILENCE_MS=%.0f (time-based end-of-user-turn)", ms)
-		}
-	}
-	return vad.NewProcessor("vad", vadAna)
-}
-
-func envIntOr(k string, def int) int {
-	if v := os.Getenv(k); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			return n
-		}
-	}
-	return def
 }

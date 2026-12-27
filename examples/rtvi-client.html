@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>llmpipe RTVI smoke client</title>
+  <style>
+    body { font-family: ui-sans-serif, system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }
+    pre { background: #111; color: #ddd; padding: 0.75rem; overflow: auto; max-height: 20rem; font-size: 12px; }
+    button { margin-right: 0.5rem; }
+  </style>
+</head>
+<body>
+  <h1>llmpipe RTVI</h1>
+  <p>Minimal handshake against <code>ws://…/ws</code> with label <code>rtvi-ai</code> (protocol 2.3.0). For a full Pipecat JS client, point <code>@pipecat-ai/client-js</code> at the same websocket.</p>
+  <p>
+    <label>WS URL <input id="url" size="40" value="" /></label>
+    <button id="connect">Connect + client-ready</button>
+    <button id="sendText" disabled>send-text</button>
+    <button id="disconnect" disabled>disconnect-bot</button>
+  </p>
+  <pre id="log"></pre>
+  <script>
+    const logEl = document.getElementById('log');
+    const urlEl = document.getElementById('url');
+    urlEl.value = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws';
+    let ws;
+    function log(line) {
+      logEl.textContent += line + '\n';
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+    function rtvi(type, id, data) {
+      return JSON.stringify({ label: 'rtvi-ai', type, id, data });
+    }
+    document.getElementById('connect').onclick = () => {
+      ws = new WebSocket(urlEl.value);
+      ws.binaryType = 'arraybuffer';
+      ws.onopen = () => {
+        log('open');
+        ws.send(rtvi('client-ready', 'client-ready', {
+          version: '2.3.0',
+          about: { library: 'llmpipe-demo-html', library_version: '0.1.0', platform: 'browser' }
+        }));
+        document.getElementById('sendText').disabled = false;
+        document.getElementById('disconnect').disabled = false;
+      };
+      ws.onmessage = (ev) => {
+        if (typeof ev.data === 'string') log('← ' + ev.data);
+        else log('← binary ' + ev.data.byteLength + ' bytes');
+      };
+      ws.onclose = () => log('closed');
+    };
+    document.getElementById('sendText').onclick = () => {
+      ws.send(rtvi('send-text', 'st-1', {
+        content: 'Say hello in one short sentence.',
+        options: { run_immediately: true, audio_response: true }
+      }));
+    };
+    document.getElementById('disconnect').onclick = () => {
+      ws.send(rtvi('disconnect-bot', 'bye', null));
+    };
+  </script>
+</body>
+</html>

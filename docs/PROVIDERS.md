@@ -4,12 +4,12 @@ The Python reference implementation lives in this repo under `[../pipecat/src/pi
 
 ## Classic pipeline (`PIPELINE` unset or `classic`)
 
-Chain: **VAD → STT → user agg → LLM → assistant agg → TTS** (see `cmd/voicebot` / `cmd/voicebot-livekit`).
+Chain: **VAD → turns → STT → user agg → LLM → TTS → output → assistant** (see `cmd/voicebot` / `cmd/voicebot-livekit`). `SILERO_MODEL` and `SMART_TURN_MODEL` select the ONNX models when the binary is built with `-tags onnx`.
 
 
 | Env `STT`            | Pipecat package                           | llmpipe implementation                                                                                |
 | -------------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `deepgram` (default) | `deepgram/stt.py`                         | `services/deepgram` — prerecorded HTTP                                                                |
+| `deepgram` (default) | `deepgram/stt.py`                         | `services/deepgram` — streaming websocket (`nova-3`, interim results). `STT=deepgram_batch` keeps prerecorded HTTP |
 | `google` / `gemini`  | `google/stt.py` (Cloud Speech v2)         | `services/google` — **Gemini multimodal** transcribe (WAV + `GenerateContent`; uses `GEMINI_API_KEY`) |
 | `openai` / `whisper` | `openai/stt.py` (`BaseWhisperSTTService`) | `services/whisper` — OpenAI `/v1/audio/transcriptions`                                                |
 | `groq`               | `groq/stt.py`                             | `services/whisper` with `GROQ_BASE_URL` default `https://api.groq.com/openai/v1`                      |
@@ -67,12 +67,12 @@ Vertex / Google Cloud paths (`google/vertex/llm.py`, etc.) use different clients
 
 | Env `TTS`              | Pipecat                      | llmpipe                                                                                        |
 | ---------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------- |
-| `elevenlabs` (default) | `elevenlabs/tts.py`          | `services/elevenlabs`                                                                          |
-| `openai`               | `openai/tts.py` (24 kHz PCM) | `services/openai` (`NewTTSService`) — resamples to `SAMPLE_RATE`                               |
+| `elevenlabs` (default) | `elevenlabs/tts.py`          | `services/elevenlabs` — multi-stream websocket (`eleven_flash_v2_5`). `TTS=elevenlabs_rest` keeps HTTP |
+| `openai`               | `openai/tts.py` (24 kHz PCM) | `services/openai` (`NewTTSService`) — sentence aggregator, resamples to `SAMPLE_RATE`          |
 | `groq`                 | `groq/tts.py`                | `services/openai` — OpenAI-shaped `/v1/audio/speech` at Groq base (`NewTTSServiceWithBaseURL`) |
 | `google`               | `google/tts.py`              | stub                                                                                           |
 | `aws`                  | `aws/tts.py`                 | stub                                                                                           |
-| `sarvam`               | `sarvam/tts.py`              | `services/sarvam`                                                                              |
+| `sarvam`               | `sarvam/tts.py`              | `services/sarvam` — REST via `ttsbase`, one request per sentence                               |
 
 
 Other Pipecat TTS backends (`cartesia`, `deepgram`, `xai`, `kokoro`, `cartesia`, …) are **not** ported; extend `providers.BuildTTS` or use Pipecat Python.
@@ -89,6 +89,24 @@ Wiring is centralized in `[../providers/registry.go](../providers/registry.go)`.
 
 
 Set `GEMINI_LIVE_MODEL`, `OPENAI_REALTIME_MODEL`, and `OPENAI_API_KEY` as appropriate. Realtime modes **skip VAD** and text aggregators; audio goes straight to the realtime session.
+
+## Function calling
+
+`TOOLS=weather` registers one demo tool, `get_weather`, on whichever LLM the process builds (OpenAI-compatible chat including Groq and Azure, Anthropic, Gemini, OpenAI Realtime, and Gemini Live). The handler returns a canned forecast. The mic is muted while calls are in flight (`turns.FunctionCallMute`).
+
+Register your own tools on the same registry the service exposes as `SetRegistry`:
+
+```go
+reg := tools.NewRegistry()
+fn, h := tools.Typed("get_weather", "Current weather for a place.", func(ctx context.Context, a struct {
+    Location string `json:"location"`
+}) (any, error) {
+    return map[string]any{"location": a.Location, "condition": "sun"}, nil
+})
+reg.Register(fn, h) // cancel on interruption, 10s timeout
+```
+
+`LLMSetToolsFrame` carries a `tools.Schema` and replaces the declaration list sent on the next request. Handlers still come from the registry. A batch runs in parallel. Results are written into the typed context (assistant `tool_calls`, then one tool message per call) and one follow-up model request is made after the last result. Interruption cancels in-flight handlers, stores `CANCELLED`, and does not follow up.
 
 Additional Pipecat realtime modules (`xai/realtime`, `azure/realtime`, `grok/realtime`, `inworld/realtime`, …) are **not** implemented in llmpipe.
 

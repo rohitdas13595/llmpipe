@@ -25,7 +25,10 @@ func TestFrameKinds(t *testing.T) {
 		{&LLMFullResponseEndFrame{}, KindLLMFullResponseEnd},
 		{&LLMMessagesAppendFrame{}, KindLLMMessagesAppend},
 		{&LLMSetToolsFrame{}, KindLLMSetTools},
+		{&FunctionCallsStartedFrame{}, KindFunctionCallsStarted},
+		{&FunctionCallInProgressFrame{}, KindFunctionCallInProgress},
 		{&FunctionCallResultFrame{}, KindFunctionCallResult},
+		{&FunctionCallCancelFrame{}, KindFunctionCallCancel},
 		{&FatalErrorFrame{}, KindFatalError},
 		{&InterruptionTaskFrame{}, KindInterruptionTask},
 		{&StopFrame{}, KindStop},
@@ -35,6 +38,11 @@ func TestFrameKinds(t *testing.T) {
 		{&UserStoppedSpeakingFrame{}, KindUserStoppedSpeaking},
 		{&BotStartedSpeakingFrame{}, KindBotStartedSpeaking},
 		{&BotStoppedSpeakingFrame{}, KindBotStoppedSpeaking},
+		{&TTSStartedFrame{}, KindTTSStarted},
+		{&TTSStoppedFrame{}, KindTTSStopped},
+		{&TTSTextFrame{}, KindTTSText},
+		{&OutputTransportMessageFrame{}, KindOutputTransportMessage},
+		{&OutputTransportMessageUrgentFrame{}, KindOutputTransportUrgent},
 	}
 	for _, tc := range tests {
 		if g := tc.f.FrameKind(); g != tc.want {

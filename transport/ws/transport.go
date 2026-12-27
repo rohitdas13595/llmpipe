@@ -12,6 +12,7 @@ import (
 
 	"github.com/rohitdas13595/llmpipe/frames"
 	"github.com/rohitdas13595/llmpipe/processor"
+	"github.com/rohitdas13595/llmpipe/transport/base"
 )
 
 // Transport serves browser/raw PCM clients (16-bit LE mono).
@@ -19,6 +20,7 @@ type Transport struct {
 	SampleRate int
 	mu         sync.RWMutex
 	conn       *websocket.Conn
+	writer     *base.WSWriter
 	queue      func(context.Context, []frames.Frame) error
 	// OnDisconnect is called when the WebSocket closes (client gone or read error). Use it to stop the pipeline.
 	OnDisconnect func()
@@ -38,6 +40,24 @@ func (t *Transport) setConn(c *websocket.Conn) {
 	t.mu.Unlock()
 }
 
+// writer is set by Output() so SendText can reach the client.
+func (t *Transport) setWriter(w *base.WSWriter) {
+	t.mu.Lock()
+	t.writer = w
+	t.mu.Unlock()
+}
+
+// SendText writes a text websocket message (RTVI JSON). Safe from any goroutine.
+func (t *Transport) SendText(payload string) error {
+	t.mu.RLock()
+	w := t.writer
+	t.mu.RUnlock()
+	if w == nil {
+		return nil
+	}
+	return w.WriteText([]byte(payload))
+}
+
 // Input is a passthrough processor (audio arrives via QueueFrames from HTTP handler).
 func (t *Transport) Input() processor.Processor {
 	return processor.Func{
@@ -49,34 +69,58 @@ func (t *Transport) Input() processor.Processor {
 	}
 }
 
-// Output writes TTSAudioRawFrame to the active WebSocket as binary messages.
+// Output paces TTS audio onto the WebSocket and sends {"type":"clear"} when
+// the pipeline is interrupted.
 func (t *Transport) Output() processor.Processor {
-	return &wsOutput{t: t}
+	get := func() *websocket.Conn {
+		t.mu.RLock()
+		defer t.mu.RUnlock()
+		return t.conn
+	}
+	w := base.NewWSWriter(get)
+	t.setWriter(w)
+	ao := &base.AudioOutput{
+		SampleRate: t.SampleRate,
+		Write:      w.Write,
+		Clear:      w.Clear,
+	}
+	return &wsOutput{t: t, ao: ao, w: w}
 }
 
 type wsOutput struct {
-	t *Transport
+	t  *Transport
+	ao *base.AudioOutput
+	w  *base.WSWriter
 }
 
 func (o *wsOutput) Name() string { return "ws.output" }
 
+func (o *wsOutput) Setup(ctx context.Context, h processor.Handle) error {
+	o.ao.Start(ctx, h)
+	return nil
+}
+
+func (o *wsOutput) Cleanup(context.Context) error {
+	o.ao.Stop()
+	o.w.Stop()
+	if o.t != nil {
+		o.t.setWriter(nil)
+	}
+	return nil
+}
+
 func (o *wsOutput) Process(ctx context.Context, f frames.Frame, dir processor.Direction, emit processor.Emit) error {
-	if a, ok := f.(*frames.TTSAudioRawFrame); ok {
-		// Serialize writes; concurrent WriteMessage is unsafe on gorilla/websocket.
-		o.t.mu.Lock()
-		c := o.t.conn
-		if c != nil {
-			if err := c.WriteMessage(websocket.BinaryMessage, a.Audio); err != nil {
-				o.t.mu.Unlock()
-				emit.Down(&frames.ErrorFrame{Err: err})
-				emit.Down(f)
-				return nil
+	if dir == processor.Downstream {
+		switch fr := f.(type) {
+		case *frames.OutputTransportMessageFrame:
+			_ = o.w.WriteText([]byte(fr.Data))
+		case *frames.OutputTransportMessageUrgentFrame:
+			if fr.Data != frames.TransportClearPayload {
+				_ = o.w.WriteText([]byte(fr.Data))
 			}
 		}
-		o.t.mu.Unlock()
 	}
-	emit.Down(f)
-	return nil
+	return o.ao.Handle(f, dir, emit)
 }
 
 // Upgrader is used by HandleWebSocket.
@@ -150,6 +194,19 @@ func handleWSControl(data []byte, queue func(context.Context, []frames.Frame) er
 	if strings.EqualFold(s, "end") || strings.EqualFold(s, "end_utterance") {
 		_ = queue(context.Background(), []frames.Frame{&frames.UserStoppedSpeakingFrame{}})
 		return true
+	}
+	// RTVI (and other JSON control) → TransportMessageFrame for processors/rtvi.
+	if len(s) > 0 && s[0] == '{' {
+		var probe struct {
+			Label string `json:"label"`
+			Type  string `json:"type"`
+		}
+		if json.Unmarshal(data, &probe) == nil && (probe.Label == "rtvi-ai" || probe.Type != "") {
+			_ = queue(context.Background(), []frames.Frame{
+				&frames.TransportMessageFrame{Data: string(data)},
+			})
+			return true
+		}
 	}
 	return false
 }
