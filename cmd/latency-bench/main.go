@@ -107,7 +107,7 @@ func driveOne(url string, f wavFile, chunkMS int) ([]stageRow, error) {
 	dialer := websocket.Dialer{HandshakeTimeout: 5 * time.Second}
 	c, resp, err := dialer.Dial(url, http.Header{})
 	if resp != nil && resp.Body != nil {
-		defer func() { _ = resp.Body.Close() }()
+		_ = resp.Body.Close()
 	}
 	if err != nil {
 		return nil, err
@@ -199,7 +199,8 @@ func percentile(sorted []float64, p float64) float64 {
 }
 
 func writeCSV(path string, rows []stageRow) error {
-	f, err := os.Create(path) //nolint:gosec // G304: path is a CLI output flag
+	// path comes from the explicit -out CLI flag.
+	f, err := os.Create(path) //nolint:gosec // G304: user-supplied output path
 	if err != nil {
 		return err
 	}
@@ -228,7 +229,8 @@ func tonePCM(rate int, dur time.Duration) []byte {
 
 // readWAV returns mono s16le PCM and sample rate from a minimal WAV file.
 func readWAV(path string) ([]byte, int, error) {
-	b, err := os.ReadFile(path) //nolint:gosec // G304: path is a CLI input flag
+	// path is a user-supplied WAV for the bench tool.
+	b, err := os.ReadFile(path) //nolint:gosec // G304: user-supplied input path
 	if err != nil {
 		return nil, 0, err
 	}
